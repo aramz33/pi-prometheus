@@ -65,6 +65,9 @@ skills block), `context_file` (a file Pi injects, `AGENTS.md` and friends), and
 anything Pi discovered by convention rather than through a package: a skill sitting in
 `~/.pi/agent/skills` or in a project's `.pi/skills` (`dist/core/package-manager.js:1941`).
 
+A tool served by Pi's built-in MCP support reports `mcp:<server>`, so each server in your
+`mcp.json` shows up as its own source.
+
 **`auto` is a real limit, not a category.** A skill dropped into one of those directories
 by hand carries no package identity anywhere in Pi, so this exporter has none to report.
 On a machine where most skills arrived that way the by-source table collapses into a

@@ -43,6 +43,7 @@ import {
 	readNestedUsage,
 	skillForPath,
 	sourceOf,
+	toolSource,
 	UNKNOWN_SOURCE,
 } from "./attribution.ts";
 import type { FootprintInput, FootprintPart, SkillLike, ToolLike } from "./attribution.ts";
@@ -134,7 +135,7 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 			activeTools: activeToolNames(options),
 		};
 		state.skills = skills ?? [];
-		state.toolSources = new Map(tools.map((t) => [t.name, sourceOf(t.sourceInfo)]));
+		state.toolSources = new Map(tools.map((t) => [t.name, toolSource(t)]));
 		if (state.footprint?.signature === footprintSignature(input)) return;
 		state.footprint = computeFootprint(input);
 	}

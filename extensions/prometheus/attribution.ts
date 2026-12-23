@@ -16,7 +16,7 @@ export type AttributionMode = "off" | "rollup" | "full";
 export interface FootprintPart {
 	kind: FootprintKind;
 	name: string;
-	/** SourceInfo.source: builtin, npm:<pkg>, git:<host/repo>, local. */
+	/** SourceInfo.source (builtin, npm:<pkg>, git:<host/repo>, local) or mcp:<server>. */
 	source: string;
 	tokens: number;
 }
@@ -44,7 +44,8 @@ export interface ToolLike {
 	name: string;
 	description?: string;
 	parameters?: unknown;
-	sourceInfo?: { source?: string };
+	sourceInfo?: { source?: string; path?: string };
+	namespace?: { name: string; aliases?: readonly string[] };
 }
 
 export interface FootprintInput {
@@ -145,6 +146,19 @@ export function sourceOf(info: { source?: string } | undefined): string {
 	return info?.source || UNKNOWN_SOURCE;
 }
 
+/**
+ * Pi's built-in MCP support reports source "builtin" for every server's tools,
+ * and names the server only in the namespace. Gated on the path, because any
+ * extension may set a namespace and its tools still belong to its package.
+ */
+export function toolSource(tool: ToolLike): string {
+	const namespace = tool.namespace;
+	if (tool.sourceInfo?.path === "builtin:mcp" && namespace) {
+		return `mcp:${namespace.aliases?.[0] ?? namespace.name.replace(/^mcp__/, "")}`;
+	}
+	return sourceOf(tool.sourceInfo);
+}
+
 /** Recomputing the footprint every turn would cost more than the metric is worth. */
 export function footprintSignature(input: FootprintInput): string {
 	const tools = [...(input.activeTools ?? [])].sort().join(",");
@@ -173,7 +187,7 @@ export function computeFootprint(input: FootprintInput): Footprint {
 		parts.push({
 			kind: "tool",
 			name: tool.name,
-			source: sourceOf(tool.sourceInfo),
+			source: toolSource(tool),
 			tokens: estimateTokens(toolSchemaChars(tool)),
 		});
 	}

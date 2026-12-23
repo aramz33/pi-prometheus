@@ -1007,6 +1007,52 @@ assert.equal(skillForPath(SKILLS, NP("/pkg/skills/pdf-other/SKILL.md"), NP("/tmp
 	}
 }
 
+// --- MCP tools on Pi 1.x -----------------------------------------------------
+// Pi's built-in MCP support reports source "builtin" and carries the server in
+// `namespace`, so without reading it every server disappears into Pi itself.
+
+const mcpTool = (name: string, namespace?: object, sourceInfo = { path: "builtin:mcp", source: "builtin" }) => ({
+	name,
+	description: "d",
+	parameters: {},
+	sourceInfo,
+	namespace,
+});
+const MCP_TOOLS = [
+	mcpTool("mcp__demo__search", { name: "mcp__demo", aliases: ["demo"] }),
+	mcpTool("mcp__my_docs__read", { name: "mcp__my_docs" }),
+	mcpTool("list_mcp_resources"),
+	// an extension may group its own tools in a namespace; it stays its package's
+	mcpTool("lab__run", { name: "lab" }, { path: "/pkg/lab.ts", source: "npm:pi-lab" }),
+];
+const g = newInstance({ tools: MCP_TOOLS, activeTools: MCP_TOOLS.map((t) => t.name) });
+await g.fire("session_start", { type: "session_start", reason: "startup" });
+await waitFor(() => g.port() > 0, "MCP instance port");
+await g.fire("before_agent_start", BEFORE_AGENT_START);
+await g.fire("tool_result", {
+	type: "tool_result",
+	toolCallId: "m1",
+	toolName: "mcp__demo__search",
+	input: {},
+	content: [{ type: "text", text: "m".repeat(400) }],
+	isError: false,
+});
+const mcpBody = await metrics(g.port());
+for (const [name, source] of [
+	["mcp__demo__search", "mcp:demo"],
+	["mcp__my_docs__read", "mcp:my_docs"],
+	["list_mcp_resources", "builtin"],
+	["lab__run", "npm:pi-lab"],
+]) {
+	assert.ok(
+		mcpBody.includes(`pi_context_footprint_tokens{kind="tool",name="${name}",source="${source}"}`),
+		`${name} is not attributed to ${source}\n--- got:\n${mcpBody}`,
+	);
+}
+assert.match(mcpBody, /^pi_source_tokens_total\{kind="tool",name="mcp__demo__search",source="mcp:demo"\} 100$/m);
+
+await g.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
 // --- .tmp orphan reaping -----------------------------------------------------
 // A crash between writeFileSync and renameSync leaves <pid>.json.tmp behind.
 // It is reaped under the same liveness rule, plus an age guard so a file that
