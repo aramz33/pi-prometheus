@@ -117,12 +117,12 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	}
 
 	function activeToolNames(options?: BuildSystemPromptOptions): string[] {
-		if (typeof pi.getActiveTools === "function") {
-			const active = pi.getActiveTools();
-			if (active.length > 0) return active;
-		}
+		const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
 		// selectedTools undefined means Pi's default four, never "no tools".
-		return options?.selectedTools ?? ["read", "bash", "edit", "write"];
+		const names = active.length > 0 ? active : (options?.selectedTools ?? ["read", "bash", "edit", "write"]);
+		// Active for codemode scripts, but their schemas are not in the request.
+		const hidden = new Set(options?.hiddenTools);
+		return names.filter((name) => !hidden.has(name));
 	}
 
 	/** Recompute only when the inputs changed; a repeat turn costs nothing. */

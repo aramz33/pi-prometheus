@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Declared MCP tools appear from the first prompt of a session. Pi registers them after
   `before_agent_start`, so the first footprint left them out, which in `--print` mode meant
   always.
+- Tools that `codemode.mode: "only"` hides from the model are no longer billed for their
+  schemas. Pi keeps them active for scripts, but does not send them.
 - `/context-budget` and `/metrics` print their report on stdout in `--print` mode. Both
   printed nothing.
 - `pi_source_tokens_total` no longer counts the results of calls made from a `codemode`

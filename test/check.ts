@@ -1067,6 +1067,18 @@ assert.match(
 	/^pi_source_tokens_total\{kind="tool",name="mcp__demo__search",source="mcp:demo"\} 100$/m,
 	"a nested tool result was counted as ingested context",
 );
+
+// With codemode in "only" mode Pi keeps a tool active for scripts and leaves its
+// schema out of the request, so the schema costs nothing.
+await g.fire("before_agent_start", {
+	...BEFORE_AGENT_START,
+	systemPromptOptions: { ...BEFORE_AGENT_START.systemPromptOptions, hiddenTools: ["mcp__demo__search"] },
+});
+assert.doesNotMatch(
+	await metrics(g.port()),
+	/pi_context_footprint_tokens\{kind="tool",name="mcp__demo__search"/,
+	"a tool hidden from the request was billed for its schema",
+);
 await g.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
 
 // Pi's MCP extension waits for its servers in its own before_agent_start
