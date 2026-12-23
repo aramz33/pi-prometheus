@@ -1051,6 +1051,22 @@ for (const [name, source] of [
 }
 assert.match(mcpBody, /^pi_source_tokens_total\{kind="tool",name="mcp__demo__search",source="mcp:demo"\} 100$/m);
 
+// A call made from inside another tool (codemode) hands its result to the
+// script, not to the model, so it is not context the session ingested.
+await g.fire("tool_result", {
+	type: "tool_result",
+	toolCallId: "c1/1",
+	parentToolCallId: "c1",
+	toolName: "mcp__demo__search",
+	input: {},
+	content: [{ type: "text", text: "m".repeat(400) }],
+	isError: false,
+});
+assert.match(
+	await metrics(g.port()),
+	/^pi_source_tokens_total\{kind="tool",name="mcp__demo__search",source="mcp:demo"\} 100$/m,
+	"a nested tool result was counted as ingested context",
+);
 await g.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
 
 // --- .tmp orphan reaping -----------------------------------------------------

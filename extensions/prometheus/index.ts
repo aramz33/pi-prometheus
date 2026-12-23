@@ -258,7 +258,11 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_result", (event, ctx) => {
-		const tokens = estimateTokens(contentChars(event.content));
+		// A call made by another tool (a codemode script) returns to that tool, not
+		// to the model: only the outer result enters the context. Its usage below
+		// is still spent. The field is absent from the types of older Pi.
+		const nested = "parentToolCallId" in event && Boolean(event.parentToolCallId);
+		const tokens = nested ? 0 : estimateTokens(contentChars(event.content));
 		if (tokens > 0) {
 			creditRuntime({
 				kind: "tool",

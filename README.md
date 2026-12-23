@@ -81,6 +81,11 @@ The second table is what the session read in afterwards: tool results, and reads
 landed inside a skill's directory, which is the half of a skill that progressive
 disclosure keeps out of the system prompt.
 
+**Calls made from a `codemode` script are not attributed.** Their results go to the script,
+and the model receives only what the script outputs. That output is credited to `codemode`
+(source `builtin`), so the table does not show which MCP server the data came from. The
+calls still count in `pi_tool_calls_total`.
+
 ### `/metrics`
 
 The session's own numbers, and where to scrape them:
