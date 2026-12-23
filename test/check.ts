@@ -5,6 +5,7 @@
  * PI_PROMETHEUS_DIR is honoured when set, otherwise a temp dir is made here.
  */
 import * as assert from "node:assert";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -826,11 +827,41 @@ assert.ok(renderer, "no entry renderer was registered for the budget");
 const component = (renderer as Function)({ data: { lines: ["one", "two"] } }, { expanded: false }, {});
 assert.deepEqual(component.render(80), ["one", "two"], "the entry renderer does not render its lines");
 
-// outside the TUI the entry is invisible, so a one-line summary is notified too
-await e.run("metrics", "", { ...e.ctx, mode: "print" });
+// outside the TUI the entry is invisible, so RPC gets a one-line summary too
+await e.run("metrics", "", { ...e.ctx, mode: "rpc" });
 assert.equal(e.entries[1].customType, "prometheus-session");
 assert.equal(e.notifications.length, 1, "no notification outside the TUI");
 assert.ok(e.notifications[0].includes("/metrics"), "the notification omits the scrape endpoint");
+
+// Print mode has no UI (notify is a no-op there) and Pi redirects
+// process.stdout to stderr, so only a real process shows where a report lands.
+const commandStdout = (mode: string, command: string): string => {
+	const extension = new URL("../extensions/prometheus/index.ts", import.meta.url).href;
+	const script = `
+		process.stdout.write = process.stderr.write.bind(process.stderr);
+		const { default: factory } = await import(${JSON.stringify(extension)});
+		const commands = new Map();
+		factory({ on() {}, appendEntry() {}, registerCommand: (n, o) => commands.set(n, o.handler) });
+		await commands.get(${JSON.stringify(command)})("", {
+			mode: ${JSON.stringify(mode)},
+			getContextUsage: () => undefined,
+			ui: { notify() {} },
+		});
+	`;
+	return execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+};
+for (const [command, title] of [["context-budget", "context budget"], ["metrics", "pi-prometheus"]]) {
+	const printed = commandStdout("print", command);
+	assert.ok(
+		printed.startsWith(`${title}\n${"-".repeat(76)}\n`),
+		`/${command} did not print its lines on stdout in print mode, got: ${JSON.stringify(printed)}`,
+	);
+	// JSON mode's stdout is a JSON lines stream that already carries the entry
+	assert.equal(commandStdout("json", command), "", `/${command} wrote raw text into the JSON stream`);
+}
 
 // --- footer status -----------------------------------------------------------
 

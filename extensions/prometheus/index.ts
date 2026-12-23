@@ -31,6 +31,7 @@ import type {
 	ExtensionCommandContext,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import {
 	computeFootprint,
@@ -148,8 +149,11 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	function render(ctx: ExtensionCommandContext, customType: string, lines: string[]): void {
 		pi.appendEntry<ReportEntryData>(customType, { lines });
 		// A custom entry is invisible outside the TUI, and print or RPC sessions
-		// are exactly where someone pipes this into a file.
-		if (ctx.mode !== "tui") ctx.ui.notify(lines.filter((l) => l.trim()).join(" | "));
+		// are exactly where someone pipes this into a file. Print mode has no UI to
+		// notify, and Pi redirects process.stdout to stderr there, hence fd 1. JSON
+		// mode needs nothing: the appended entry is already in its stream.
+		if (ctx.mode === "print") fs.writeFileSync(1, `${lines.join("\n")}\n`);
+		else if (ctx.mode !== "tui") ctx.ui.notify(lines.filter((l) => l.trim()).join(" | "));
 	}
 
 	if (typeof pi.registerEntryRenderer === "function") {
