@@ -72,7 +72,7 @@ own: what Pi writes about it in the system prompt is counted under `prompt_secti
 
 Pi connects to MCP servers when a prompt is submitted. A `/context-budget` run before that
 does not list their tools, so in `--print` mode give a prompt first:
-`pi -p "your prompt" "/context-budget"`.
+`pi -p "your prompt" "/context-budget"`. The report comes out before the answer.
 
 **`auto` is a real limit, not a category.** A skill dropped into one of those directories
 by hand carries no package identity anywhere in Pi, so this exporter has none to report.
@@ -89,8 +89,8 @@ disclosure keeps out of the system prompt.
 
 **Calls made from a `codemode` script are not attributed.** Their results go to the script,
 and the model receives only what the script outputs. That output is credited to `codemode`
-(source `builtin`), so the table does not show which MCP server the data came from. The
-calls still count in `pi_tool_calls_total`.
+(source `builtin`), so the table does not show which MCP server the data came from, nor
+that a script read a skill. The calls still count in `pi_tool_calls_total`.
 
 ### `/metrics`
 

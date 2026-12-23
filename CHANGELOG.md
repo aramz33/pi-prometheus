@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   printed nothing.
 - `pi_source_tokens_total` no longer counts the results of calls made from a `codemode`
   script. The model never receives them. Their output is credited to `codemode`, so the
-  MCP server behind it is not visible.
+  MCP server or the skill file behind it is not visible.
 
 ## [0.2.0] - 2026-08-26
 
