@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-23
+
+### Fixed
+
+- Tools of Pi's built-in MCP support are attributed to `mcp:<server>`. On Pi 1.x every
+  server was reported as `builtin`. This covers tools declared to the model (`direct`
+  exposure, or activated later). A server on the default `codemode` exposure sends no
+  schema and has no row of its own.
+- Declared MCP tools appear from the first prompt of a session. Pi registers them after
+  `before_agent_start`, so the first footprint left them out, which in `--print` mode meant
+  always.
+- `/context-budget` and `/metrics` print their report on stdout in `--print` mode. Both
+  printed nothing.
+- `pi_source_tokens_total` no longer counts the results of calls made from a `codemode`
+  script. The model never receives them. Their output is credited to `codemode`, so the
+  MCP server behind it is not visible.
+
 ## [0.2.0] - 2026-08-26
 
 ### Added
@@ -128,5 +145,7 @@ First public release, published to npm as `pi-prometheus`.
   VictoriaMetrics, Grafana Mimir, or anything else that scrapes the Prometheus text
   format, and in every Pi run mode (TUI, `--print`, RPC, JSON).
 
-[Unreleased]: https://github.com/aramz33/pi-prometheus/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/aramz33/pi-prometheus/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/aramz33/pi-prometheus/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/aramz33/pi-prometheus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/aramz33/pi-prometheus/releases/tag/v0.1.0
