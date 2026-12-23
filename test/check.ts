@@ -1069,6 +1069,33 @@ assert.match(
 );
 await g.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
 
+// Pi's MCP extension waits for its servers in its own before_agent_start
+// handler, which runs after ours, so their tools exist only from turn_start.
+const late = { tools: [] as object[], activeTools: [] as string[] };
+const h = newInstance(late);
+await h.fire("session_start", { type: "session_start", reason: "startup" });
+await waitFor(() => h.port() > 0, "late MCP instance port");
+await h.fire("before_agent_start", BEFORE_AGENT_START);
+late.tools.push(MCP_TOOLS[0]);
+late.activeTools.push(MCP_TOOLS[0].name);
+await h.fire("turn_start", { type: "turn_start", turnIndex: 0, timestamp: Date.now() });
+await h.fire("tool_result", {
+	type: "tool_result",
+	toolCallId: "m2",
+	toolName: "mcp__demo__search",
+	input: {},
+	content: [{ type: "text", text: "m".repeat(400) }],
+	isError: false,
+});
+const lateBody = await metrics(h.port());
+for (const family of ["pi_context_footprint_tokens", "pi_source_tokens_total"]) {
+	assert.ok(
+		lateBody.includes(`${family}{kind="tool",name="mcp__demo__search",source="mcp:demo"}`),
+		`a tool registered after before_agent_start is missing from ${family}\n--- got:\n${lateBody}`,
+	);
+}
+await h.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
 // --- .tmp orphan reaping -----------------------------------------------------
 // A crash between writeFileSync and renameSync leaves <pid>.json.tmp behind.
 // It is reaped under the same liveness rule, plus an age guard so a file that

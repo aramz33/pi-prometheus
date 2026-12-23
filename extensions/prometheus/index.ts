@@ -67,6 +67,8 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	let server: http.Server | undefined;
 	let port = 0;
 	let turnStartedAt = 0;
+	/** Kept from before_agent_start so turn_start can look at the tools again. */
+	let promptOptions: BuildSystemPromptOptions | undefined;
 
 	function refreshContextGauges(ctx: ExtensionContext): void {
 		const usage = ctx.getContextUsage();
@@ -200,6 +202,7 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 		// counters of the session that just ended must not carry over.
 		state = newState();
 		turnStartedAt = 0;
+		promptOptions = undefined;
 		state.sessionId = ctx.sessionManager.getSessionId();
 		state.cwd = ctx.cwd;
 		state.model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
@@ -219,7 +222,8 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	// Fired on the common prompt path (agent-session.js:888), so TUI, print and
 	// RPC all reach it.
 	pi.on("before_agent_start", (event) => {
-		updateFootprint(event.systemPrompt, event.systemPromptOptions);
+		promptOptions = event.systemPromptOptions;
+		updateFootprint(event.systemPrompt, promptOptions);
 	});
 
 	pi.on("message_end", (event, ctx) => {
@@ -234,8 +238,13 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 		refreshStatus(ctx);
 	});
 
-	pi.on("turn_start", (event) => {
+	pi.on("turn_start", (event, ctx) => {
 		turnStartedAt = event.timestamp;
+		// Tools can register after our before_agent_start: Pi's MCP extension
+		// waits for its servers in its own handler, which runs later.
+		if (promptOptions && typeof ctx.getSystemPrompt === "function") {
+			updateFootprint(ctx.getSystemPrompt(), promptOptions);
+		}
 	});
 
 	pi.on("turn_end", () => {
