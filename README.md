@@ -65,6 +65,15 @@ skills block), `context_file` (a file Pi injects, `AGENTS.md` and friends), and
 anything Pi discovered by convention rather than through a package: a skill sitting in
 `~/.pi/agent/skills` or in a project's `.pi/skills` (`dist/core/package-manager.js:1941`).
 
+A tool of Pi's built-in MCP support reports `mcp:<server>` when it is declared to the
+model: a server with `"exposure": "direct"` in `mcp.json`, or a tool activated later. With
+the default `codemode` exposure the server's schemas are not sent, so it has no row of its
+own: what Pi writes about it in the system prompt is counted under `prompt_section`.
+
+Pi connects to MCP servers when a prompt is submitted. A `/context-budget` run before that
+does not list their tools, so in `--print` mode give a prompt first:
+`pi -p "your prompt" "/context-budget"`. The report comes out before the answer.
+
 **`auto` is a real limit, not a category.** A skill dropped into one of those directories
 by hand carries no package identity anywhere in Pi, so this exporter has none to report.
 On a machine where most skills arrived that way the by-source table collapses into a
@@ -77,6 +86,11 @@ information is not lost, it moves out of the by-source view.
 The second table is what the session read in afterwards: tool results, and reads that
 landed inside a skill's directory, which is the half of a skill that progressive
 disclosure keeps out of the system prompt.
+
+**Calls made from a `codemode` script are not attributed.** Their results go to the script,
+and the model receives only what the script outputs. That output is credited to `codemode`
+(source `builtin`), so the table does not show which MCP server the data came from, nor
+that a script read a skill. The calls still count in `pi_tool_calls_total`.
 
 ### `/metrics`
 
@@ -270,9 +284,9 @@ produces no series instead of `NaN`.
 ## Notes
 
 - The endpoint binds `127.0.0.1` only. Nothing is exposed on the network.
-- Works in all Pi run modes. The reports render as custom entries in the TUI and are
-  printed through `notify` in `--print`, JSON and RPC modes, where a custom entry would
-  be invisible.
+- Works in all Pi run modes. The two reports render as custom entries in the TUI. They are
+  printed on stdout in `--print` mode and sent as a notification in RPC mode. In JSON mode
+  they are the `entry_appended` events of the stream.
 - Counters reset on `session_start`, which covers startup, `/new`, `resume` and `fork`.
   Before 0.2.0 they did not: Pi caches the extension module per working directory, so the
   totals of the previous session carried into the next one in the same directory. If your
@@ -301,8 +315,8 @@ npm run poster   # regenerates examples/media/context-budget.png, needs Docker
 
 ## Positioning
 
-The only pull-based scrape endpoint in the Pi ecosystem. No collector, no OTLP endpoint,
-no push gateway to run: all 35 other Pi observability packages push.
+Pull-based: each session serves its own loopback `/metrics` endpoint. There is no
+collector, no OTLP endpoint and no push gateway to run.
 
 ## License
 

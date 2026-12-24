@@ -1,6 +1,6 @@
 {
   "name": "pi-prometheus",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "See what your Pi session actually costs: a per-source context breakdown in the terminal showing which extension, skill or MCP server eats your window, plus a /metrics endpoint and Grafana dashboards.",
   "keywords": [
     "pi-package",

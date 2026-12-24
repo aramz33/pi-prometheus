@@ -5,6 +5,7 @@
  * PI_PROMETHEUS_DIR is honoured when set, otherwise a temp dir is made here.
  */
 import * as assert from "node:assert";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -826,11 +827,41 @@ assert.ok(renderer, "no entry renderer was registered for the budget");
 const component = (renderer as Function)({ data: { lines: ["one", "two"] } }, { expanded: false }, {});
 assert.deepEqual(component.render(80), ["one", "two"], "the entry renderer does not render its lines");
 
-// outside the TUI the entry is invisible, so a one-line summary is notified too
-await e.run("metrics", "", { ...e.ctx, mode: "print" });
+// outside the TUI the entry is invisible, so RPC gets a one-line summary too
+await e.run("metrics", "", { ...e.ctx, mode: "rpc" });
 assert.equal(e.entries[1].customType, "prometheus-session");
 assert.equal(e.notifications.length, 1, "no notification outside the TUI");
 assert.ok(e.notifications[0].includes("/metrics"), "the notification omits the scrape endpoint");
+
+// Print mode has no UI (notify is a no-op there) and Pi redirects
+// process.stdout to stderr, so only a real process shows where a report lands.
+const commandStdout = (mode: string, command: string): string => {
+	const extension = new URL("../extensions/prometheus/index.ts", import.meta.url).href;
+	const script = `
+		process.stdout.write = process.stderr.write.bind(process.stderr);
+		const { default: factory } = await import(${JSON.stringify(extension)});
+		const commands = new Map();
+		factory({ on() {}, appendEntry() {}, registerCommand: (n, o) => commands.set(n, o.handler) });
+		await commands.get(${JSON.stringify(command)})("", {
+			mode: ${JSON.stringify(mode)},
+			getContextUsage: () => undefined,
+			ui: { notify() {} },
+		});
+	`;
+	return execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+};
+for (const [command, title] of [["context-budget", "context budget"], ["metrics", "pi-prometheus"]]) {
+	const printed = commandStdout("print", command);
+	assert.ok(
+		printed.startsWith(`${title}\n${"-".repeat(76)}\n`),
+		`/${command} did not print its lines on stdout in print mode, got: ${JSON.stringify(printed)}`,
+	);
+	// JSON mode's stdout is a JSON lines stream that already carries the entry
+	assert.equal(commandStdout("json", command), "", `/${command} wrote raw text into the JSON stream`);
+}
 
 // --- footer status -----------------------------------------------------------
 
@@ -975,6 +1006,107 @@ assert.equal(skillForPath(SKILLS, NP("/pkg/skills/pdf-other/SKILL.md"), NP("/tmp
 		assert.equal(hit, undefined, "this platform is case sensitive, the read must not match");
 	}
 }
+
+// --- MCP tools on Pi 1.x -----------------------------------------------------
+// Pi's built-in MCP support reports source "builtin" and carries the server in
+// `namespace`, so without reading it every server disappears into Pi itself.
+
+const mcpTool = (name: string, namespace?: object, sourceInfo = { path: "builtin:mcp", source: "builtin" }) => ({
+	name,
+	description: "d",
+	parameters: {},
+	sourceInfo,
+	namespace,
+});
+const MCP_TOOLS = [
+	mcpTool("mcp__demo__search", { name: "mcp__demo", aliases: ["demo"] }),
+	mcpTool("mcp__my_docs__read", { name: "mcp__my_docs" }),
+	mcpTool("list_mcp_resources"),
+	// an extension may group its own tools in a namespace; it stays its package's
+	mcpTool("lab__run", { name: "lab" }, { path: "/pkg/lab.ts", source: "npm:pi-lab" }),
+];
+const g = newInstance({ tools: MCP_TOOLS, activeTools: MCP_TOOLS.map((t) => t.name) });
+await g.fire("session_start", { type: "session_start", reason: "startup" });
+await waitFor(() => g.port() > 0, "MCP instance port");
+await g.fire("before_agent_start", BEFORE_AGENT_START);
+await g.fire("tool_result", {
+	type: "tool_result",
+	toolCallId: "m1",
+	toolName: "mcp__demo__search",
+	input: {},
+	content: [{ type: "text", text: "m".repeat(400) }],
+	isError: false,
+});
+const mcpBody = await metrics(g.port());
+for (const [name, source] of [
+	["mcp__demo__search", "mcp:demo"],
+	["mcp__my_docs__read", "mcp:my_docs"],
+	["list_mcp_resources", "builtin"],
+	["lab__run", "npm:pi-lab"],
+]) {
+	assert.ok(
+		mcpBody.includes(`pi_context_footprint_tokens{kind="tool",name="${name}",source="${source}"}`),
+		`${name} is not attributed to ${source}\n--- got:\n${mcpBody}`,
+	);
+}
+assert.match(mcpBody, /^pi_source_tokens_total\{kind="tool",name="mcp__demo__search",source="mcp:demo"\} 100$/m);
+
+// A call made from inside another tool (codemode) hands its result to the
+// script, not to the model, so it is not context the session ingested.
+await g.fire("tool_result", {
+	type: "tool_result",
+	toolCallId: "c1/1",
+	parentToolCallId: "c1",
+	toolName: "mcp__demo__search",
+	input: {},
+	content: [{ type: "text", text: "m".repeat(400) }],
+	isError: false,
+});
+assert.match(
+	await metrics(g.port()),
+	/^pi_source_tokens_total\{kind="tool",name="mcp__demo__search",source="mcp:demo"\} 100$/m,
+	"a nested tool result was counted as ingested context",
+);
+
+// With codemode in "only" mode Pi keeps a tool active for scripts and leaves its
+// schema out of the request, so the schema costs nothing.
+await g.fire("before_agent_start", {
+	...BEFORE_AGENT_START,
+	systemPromptOptions: { ...BEFORE_AGENT_START.systemPromptOptions, hiddenTools: ["mcp__demo__search"] },
+});
+assert.doesNotMatch(
+	await metrics(g.port()),
+	/pi_context_footprint_tokens\{kind="tool",name="mcp__demo__search"/,
+	"a tool hidden from the request was billed for its schema",
+);
+await g.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+// Pi's MCP extension waits for its servers in its own before_agent_start
+// handler, which runs after ours, so their tools exist only from turn_start.
+const late = { tools: [] as object[], activeTools: [] as string[] };
+const h = newInstance(late);
+await h.fire("session_start", { type: "session_start", reason: "startup" });
+await waitFor(() => h.port() > 0, "late MCP instance port");
+await h.fire("before_agent_start", BEFORE_AGENT_START);
+late.tools.push(MCP_TOOLS[0]);
+late.activeTools.push(MCP_TOOLS[0].name);
+await h.fire("turn_start", { type: "turn_start", turnIndex: 0, timestamp: Date.now() });
+await h.fire("tool_result", {
+	type: "tool_result",
+	toolCallId: "m2",
+	toolName: "mcp__demo__search",
+	input: {},
+	content: [{ type: "text", text: "m".repeat(400) }],
+	isError: false,
+});
+const lateBody = await metrics(h.port());
+for (const family of ["pi_context_footprint_tokens", "pi_source_tokens_total"]) {
+	assert.ok(
+		lateBody.includes(`${family}{kind="tool",name="mcp__demo__search",source="mcp:demo"}`),
+		`a tool registered after before_agent_start is missing from ${family}\n--- got:\n${lateBody}`,
+	);
+}
+await h.fire("session_shutdown", { type: "session_shutdown", reason: "quit" });
 
 // --- .tmp orphan reaping -----------------------------------------------------
 // A crash between writeFileSync and renameSync leaves <pid>.json.tmp behind.

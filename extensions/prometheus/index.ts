@@ -31,6 +31,7 @@ import type {
 	ExtensionCommandContext,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import {
 	computeFootprint,
@@ -42,6 +43,7 @@ import {
 	readNestedUsage,
 	skillForPath,
 	sourceOf,
+	toolSource,
 	UNKNOWN_SOURCE,
 } from "./attribution.ts";
 import type { FootprintInput, FootprintPart, SkillLike, ToolLike } from "./attribution.ts";
@@ -65,6 +67,8 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	let server: http.Server | undefined;
 	let port = 0;
 	let turnStartedAt = 0;
+	/** Kept from before_agent_start so turn_start can look at the tools again. */
+	let promptOptions: BuildSystemPromptOptions | undefined;
 
 	function refreshContextGauges(ctx: ExtensionContext): void {
 		const usage = ctx.getContextUsage();
@@ -113,12 +117,12 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	}
 
 	function activeToolNames(options?: BuildSystemPromptOptions): string[] {
-		if (typeof pi.getActiveTools === "function") {
-			const active = pi.getActiveTools();
-			if (active.length > 0) return active;
-		}
+		const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
 		// selectedTools undefined means Pi's default four, never "no tools".
-		return options?.selectedTools ?? ["read", "bash", "edit", "write"];
+		const names = active.length > 0 ? active : (options?.selectedTools ?? ["read", "bash", "edit", "write"]);
+		// Active for codemode scripts, but their schemas are not in the request.
+		const hidden = new Set(options?.hiddenTools);
+		return names.filter((name) => !hidden.has(name));
 	}
 
 	/** Recompute only when the inputs changed; a repeat turn costs nothing. */
@@ -133,7 +137,7 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 			activeTools: activeToolNames(options),
 		};
 		state.skills = skills ?? [];
-		state.toolSources = new Map(tools.map((t) => [t.name, sourceOf(t.sourceInfo)]));
+		state.toolSources = new Map(tools.map((t) => [t.name, toolSource(t)]));
 		if (state.footprint?.signature === footprintSignature(input)) return;
 		state.footprint = computeFootprint(input);
 	}
@@ -148,8 +152,11 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	function render(ctx: ExtensionCommandContext, customType: string, lines: string[]): void {
 		pi.appendEntry<ReportEntryData>(customType, { lines });
 		// A custom entry is invisible outside the TUI, and print or RPC sessions
-		// are exactly where someone pipes this into a file.
-		if (ctx.mode !== "tui") ctx.ui.notify(lines.filter((l) => l.trim()).join(" | "));
+		// are exactly where someone pipes this into a file. Print mode has no UI to
+		// notify, and Pi redirects process.stdout to stderr there, hence fd 1. JSON
+		// mode needs nothing: the appended entry is already in its stream.
+		if (ctx.mode === "print") fs.writeFileSync(1, `${lines.join("\n")}\n`);
+		else if (ctx.mode !== "tui") ctx.ui.notify(lines.filter((l) => l.trim()).join(" | "));
 	}
 
 	if (typeof pi.registerEntryRenderer === "function") {
@@ -195,6 +202,7 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 		// counters of the session that just ended must not carry over.
 		state = newState();
 		turnStartedAt = 0;
+		promptOptions = undefined;
 		state.sessionId = ctx.sessionManager.getSessionId();
 		state.cwd = ctx.cwd;
 		state.model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
@@ -214,7 +222,8 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	// Fired on the common prompt path (agent-session.js:888), so TUI, print and
 	// RPC all reach it.
 	pi.on("before_agent_start", (event) => {
-		updateFootprint(event.systemPrompt, event.systemPromptOptions);
+		promptOptions = event.systemPromptOptions;
+		updateFootprint(event.systemPrompt, promptOptions);
 	});
 
 	pi.on("message_end", (event, ctx) => {
@@ -229,8 +238,13 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 		refreshStatus(ctx);
 	});
 
-	pi.on("turn_start", (event) => {
+	pi.on("turn_start", (event, ctx) => {
 		turnStartedAt = event.timestamp;
+		// Tools can register after our before_agent_start: Pi's MCP extension
+		// waits for its servers in its own handler, which runs later.
+		if (promptOptions && typeof ctx.getSystemPrompt === "function") {
+			updateFootprint(ctx.getSystemPrompt(), promptOptions);
+		}
 	});
 
 	pi.on("turn_end", () => {
@@ -253,7 +267,11 @@ export default function prometheusExporter(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_result", (event, ctx) => {
-		const tokens = estimateTokens(contentChars(event.content));
+		// A call made by another tool (a codemode script) returns to that tool, not
+		// to the model: only the outer result enters the context. Its usage below
+		// is still spent. The field is absent from the types of older Pi.
+		const nested = "parentToolCallId" in event && Boolean(event.parentToolCallId);
+		const tokens = nested ? 0 : estimateTokens(contentChars(event.content));
 		if (tokens > 0) {
 			creditRuntime({
 				kind: "tool",
